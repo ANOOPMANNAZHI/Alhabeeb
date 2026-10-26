@@ -29,5 +29,7 @@
         <env name="SESSION_DRIVER" value="array"/>
         <env name="QUEUE_DRIVER" value="sync"/>
         <env name="MAIL_DRIVER" value="array"/>
+        <!-- tests must never reach Dynamics AX; an unreachable address also exercises the AX-failure path -->
+        <env name="AX_URL" value="http://127.0.0.1:1/none?wsdl"/>
     </php>
 </phpunit>

@@ -785,6 +785,15 @@ string_agg(distinct cast(loc as text), ',') AS loc"),"sales_note" ,"employee_nam
       $process = $general->workFlowProcessNames($next_process_id);
 
       $enquiryid = $request['enquiryid'];
+
+      // An approved contract (108) cannot go back to renegotiation: the enquiry
+      // would sit at 104 while its contract stays active (TAG2600830).
+      if ($next_process_id == 104 && TenantContract::where('sale_enquiry_id', $enquiryid)
+            ->where('tenant_contract_status', 1)->where('work_flow_processes_code', 108)->exists()) {
+        session()->flash('error', 'The contract of this enquiry is already approved, so it cannot go back to renegotiation.');
+        return redirect()->back();
+      }
+
       $countSales = Sales::where('sales_enquiry_id',$enquiryid)->count();
       if($countSales == 1) SalesEnquiry::where('id', $enquiryid)->update([
         'enquiry_owner' => \Auth::user()->id,
@@ -859,39 +868,16 @@ string_agg(distinct cast(loc as text), ',') AS loc"),"sales_note" ,"employee_nam
       }
 
       if($next_process_id == 108){
-
-        TenantContract::where('sale_enquiry_id','=',$enquiryid)->update(['work_flow_processes_code'=> $next_process_id,'tenant_contract_status'=>1,'is_direct_contract_pending'=>1]);
-		SalesEnquiry::where('id', $enquiryid)->update([
-            'work_flow_processes_code' => 108
-        ]);
-        $unit_listActive = TenantContract::where('sale_enquiry_id','=',$enquiryid)->where('tenant_contract_status','=',1)->get();
-		$tenantData = TenantContract::where('sale_enquiry_id','=',$enquiryid)->first();
-		$tenantInfo  = Tenant::where('id',$tenantData->tenant_id)->first();
-		if( AX_ENABLE_DISABLE ==1){ 
-		// Isvendor Exit or not in AX
-		if(Dynamics::TenantIsExitAxPushData('isTenantExistFunc',$tenantInfo)==false){
-			// Update to AX
-			if(Dynamics::TenantAxPushData('AXTenant', $tenantInfo)=='Error'){
-				
-			//	return redirect()->back()->withMessage('error', 'Microsoft Dynamics API Service Error');
-											
-			}
-		}
-		}
-        foreach($unit_listActive as $unit){
-         Tenant::where('id',$unit->tenant_id)->update(['tenant_status'=>1]);
-         Unit::where('id',$unit->unit_id)->update(['unit_vaccant_status'=>1]);
-         if($unit->tenant_contract_is_revoke ==1){
-          TenantContract::where('sale_enquiry_id','=',$enquiryid)->where('tenant_contract_is_revoke','=',1)->update(['tenant_contract_is_revoke'=>2]);		
-          $is_revoke_func = True;
+        // PLMS side first (contract, tenant, unit), then AX: an AX failure must not
+        // leave an approved contract with an Inactive tenant.
+        $approval = \Modules\Sales\Services\ContractApproval::approve($enquiryid);
+        $is_revoke_func = $approval['is_revoke'];
+        $tennat_contract_direct_indirect_status = $approval['direct'];
+        if ($approval['ax_error']) {
+          session()->flash('error', 'Contract approved, but the tenant was not sent to AX: ' . $approval['ax_error']);
         }
-        elseif($unit->tennat_contract_direct_indirect_status ==1){
-          $tennat_contract_direct_indirect_status = True;
-        }
-
       }
 
-    }
     $sales = new Sales; 
     $sales->sales_enquiry_id     = $enquiryid;
     $sales->sales_type           = $enquiryDetails->sales_type;
