@@ -4923,12 +4923,17 @@ public function normalManagementReportV2Generate(Request $request)
                     LEFT JOIN rent_recd_old rr ON rr.unit_id = bu.id AND rr.tenant_id = ec.tenant_id
                     LEFT JOIN paid_thru_old pt ON pt.unit_id = bu.id AND pt.tenant_id = ec.tenant_id
                     LEFT JOIN monthly_col_old mc ON mc.unit_id = bu.id AND mc.tenant_id = ec.tenant_id
+                    -- still in the unit = a contract of this tenant running in the month, ended at its
+                    -- termination date when it has one (same rule as the unit rows): an early-terminated
+                    -- tenant's later receipts belong here (user, 26/10/2026)
                     WHERE NOT EXISTS (
                         SELECT 1 FROM tenant_contracts tc2
+                        LEFT JOIN termination_dates td2 ON td2.contract_id = tc2.id
                         WHERE tc2.unit_id = bu.id
                           AND tc2.tenant_id = ec.tenant_id
                           AND tc2.tenant_contract_start_date <= ?::date
-                          AND (tc2.tenant_contract_valid_to_date >= ?::date OR tc2.tenant_contract_valid_to_date IS NULL)
+                          AND (COALESCE(td2.termination_date, tc2.tenant_contract_valid_to_date) >= ?::date
+                               OR (td2.termination_date IS NULL AND tc2.tenant_contract_valid_to_date IS NULL))
                     )
                     -- legal cases are not part of this report at any stage, settlements included (user, 03/10/2026)
                     AND NOT EXISTS (
@@ -6382,11 +6387,14 @@ public function buildNormalManagementMonthData(\Modules\Masters\Entities\Buildin
                 LEFT JOIN rent_recd_old rr ON rr.unit_id = bu.id AND rr.tenant_id = ec.tenant_id
                 LEFT JOIN paid_thru_old pt ON pt.unit_id = bu.id AND pt.tenant_id = ec.tenant_id
                 LEFT JOIN monthly_col_old mc ON mc.unit_id = bu.id AND mc.tenant_id = ec.tenant_id
+                -- still in the unit: termination date ends a contract early (as for the unit rows)
                 WHERE NOT EXISTS (
                     SELECT 1 FROM tenant_contracts tc2
+                    LEFT JOIN termination_dates td2 ON td2.contract_id = tc2.id
                     WHERE tc2.unit_id = bu.id AND tc2.tenant_id = ec.tenant_id
                       AND tc2.tenant_contract_start_date <= ?::date
-                      AND (tc2.tenant_contract_valid_to_date >= ?::date OR tc2.tenant_contract_valid_to_date IS NULL)
+                      AND (COALESCE(td2.termination_date, tc2.tenant_contract_valid_to_date) >= ?::date
+                           OR (td2.termination_date IS NULL AND tc2.tenant_contract_valid_to_date IS NULL))
                 )
                 -- legal cases are not part of this report at any stage, settlements included (user, 03/10/2026)
                 AND NOT EXISTS (
