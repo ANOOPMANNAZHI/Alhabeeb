@@ -2334,13 +2334,13 @@ public function tenantAgingReportPdf(Request $request){
   $this->raiseMemoryLimit('256M');
   set_time_limit(300);
   // one calculation for the tenant reports (RentDues / RentLedger): dues and receipts up to the date
-  $rows = TenantAgingCalculator::rows(app(RentDues::class)->forDate($date2, $date2, [
+  $rows = TenantAgingCalculator::rows(TenantAgingCalculator::withoutExcludedBuildings(app(RentDues::class)->forDate($date2, $date2, [
     'building_name'   => $buildingname,
     'building_no'     => $buildingno,
     'tenant_name'     => $tenantname,
     'management_type' => $managetype,
     'are'             => $are,
-  ]), $date2);
+  ])), $date2);
 
   // pdc column is '' / 'Full' / 'Partial'; Full and Partial both count as having a PDC
   if ($pdcFilter === 'have') {
