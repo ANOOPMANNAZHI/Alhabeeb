@@ -62,7 +62,7 @@ class RentDues
 
         $rows = DB::select("
             SELECT tc.id, tc.tenant_contract_no AS contract_no, t.tenant_name,
-                   b.building_name, b.building_no, u.unit_no AS unit_code,
+                   b.id AS building_id, b.building_name, b.building_no, u.unit_no AS unit_code,
                    tc.tenant_contract_effective_date::date AS eff,
                    tc.tenant_contract_start_date::date      AS start,
                    tc.tenant_contract_valid_to_date::date   AS vto,

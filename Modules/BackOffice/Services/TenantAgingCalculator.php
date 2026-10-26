@@ -69,6 +69,25 @@ class TenantAgingCalculator
         return 'b180plus';
     }
 
+    /** Buildings the Tenant Aging report leaves out (user, 26/10/2026). */
+    const EXCLUDED_BUILDING_NAMES = ['Al Habib Office Leases', 'In House Properties'];
+
+    /**
+     * Drop dues in Al Habib's own office leases, In House Properties and every
+     * building marked Handed over (Building master). Only this report: the other
+     * RentDues reports keep them.
+     */
+    public static function withoutExcludedBuildings(array $dues)
+    {
+        $excluded = \Illuminate\Support\Facades\DB::table('buildings')
+            ->where('building_handed_over', true)
+            ->orWhereIn('building_name', self::EXCLUDED_BUILDING_NAMES)
+            ->pluck('id')->map(function ($id) { return (int) $id; })->all();
+        return array_values(array_filter($dues, function ($d) use ($excluded) {
+            return !in_array((int) $d->building_id, $excluded, true);
+        }));
+    }
+
     /**
      * Report rows from RentDues::forDate(): every contract with a balance, sorted by
      * building, unit and contract, with the field names the PDF and Excel use.
