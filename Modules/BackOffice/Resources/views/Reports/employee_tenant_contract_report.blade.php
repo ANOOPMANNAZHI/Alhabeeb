@@ -46,7 +46,9 @@
                 <div class="p-relative">
                   <i class="fa fa-calendar-o icn-add" aria-hidden="true"></i>
                   <select class="form-control" name="tenant_marketing_executive">
+                    @if(empty($ownEmployeeId))
                     <option value="">Select Marketing Executive</option>
+                    @endif
                     @foreach($employeeList as $emp)
                     <option value={{$emp->id}} {{(old('tenant_marketing_executive', isset($tenantContract)?  $tenantContract->tenant_marketing_executive : '0') == $emp->id) ? 'selected' : '' }}>{{$emp->employee_name.'('.$emp->employee_code.')'}}</option>
                     @endforeach

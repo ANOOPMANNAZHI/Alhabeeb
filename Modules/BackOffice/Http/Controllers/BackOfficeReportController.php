@@ -509,17 +509,35 @@ return redirect()->away($file1);
  * Termination Report starts
  *
  */
+ /*
+ * A login whose only role is sales_person sees only its own contracts
+ * (same rule as SalesEnquiry::scopeSalesPerson). Returns that employee id, or null.
+ */
+ private function ownSalesEmployeeId(){
+  $authUser = Auth::user();
+  if (count($authUser->roles) == 1 && $authUser->hasRole('sales_person')) {
+    return $authUser->user_type_id;
+  }
+  return null;
+ }
  public function showEmployeeTenantContractReport(){
+  $ownEmployeeId = $this->ownSalesEmployeeId();
   $employeeList     = Employee::active()->whereHas('user',function ($query){
     $query->role(['sales_person','sales_coordinator']);
+  })->when($ownEmployeeId, function ($query) use ($ownEmployeeId){
+    $query->where('id', $ownEmployeeId);
   })->orderBy('id', 'DESC')->get();
-  return view('backoffice::reports.employee_tenant_contract_report',compact('employeeList'));
+  return view('backoffice::reports.employee_tenant_contract_report',compact('employeeList','ownEmployeeId'));
 }
 public function employeeTenantContractReportPdf(Request $request){
     $user = Auth::user()->username;
     $startDate = $request['start_date'];
     $endDate = $request['end_date'];
     $employee_id = $request['tenant_marketing_executive'];
+    // a sales person cannot pick (or post) another employee
+    if ($ownEmployeeId = $this->ownSalesEmployeeId()) {
+        $employee_id = $ownEmployeeId;
+    }
     $employeeName = '';
 
     if (!empty($employee_id)) {
