@@ -2570,7 +2570,20 @@ public function showLegalReceivablesReportV2(){
   return view('backoffice::Reports.legal_receivables_report_v2', compact('managementTypes'));
 }
 
+/**
+ * Legal Receivable V2 rows: every legal case owing on $date (rent and receipts up to it,
+ * net of legal waivers), in the report's field names, sorted by building, unit and contract.
+ */
+public function legalReceivableRows($date, array $filters)
+{
+  $rentDues = app(RentDues::class);
+  $dues = $rentDues->forDate($date, $date, array_merge($filters, ['legal_only' => 1]));
+  $owing = array_keys(array_filter($dues, function ($d) { return $d->ledger['balance'] > 0; }));
+  return ReceivableReportRows::build($dues, $rentDues->details($owing));
+}
+
 public function legalReceivablesReportPdfV2(Request $request){
+  \Validator::make($request->all(), ['end_date' => 'required|date', 'download_type' => 'required|in:pdf,excel'])->validate();
   $user         = Auth::user()->username;
   $buildingname = $request['building_name'] ?? '';
   $buildingno   = $request['building_no'] ?? '';
@@ -2583,16 +2596,17 @@ public function legalReceivablesReportPdfV2(Request $request){
   $logoPath   = public_path('img/logo_pdf.jpg');
   $logo       = 'data:image/jpeg;base64,' . base64_encode(file_get_contents($logoPath));
 
-  $dateOnly = !empty($date2) && empty($buildingname) && empty($buildingno) && empty($tenantname) && empty($managetype) && empty($are);
-
-  if ($dateOnly) {
-    $rows = DB::select("SELECT * FROM legalrentreceivable_v2(?::date)", [$date2]);
-  } else {
-    $rows = DB::select(
-      "SELECT * FROM legalrentreceivablecompo_v2(?::date,?,?,?,?,?) ORDER BY buildingname, unit_code",
-      [$date2, $tenantname, $buildingname, $buildingno, $managetype, $are]
-    );
-  }
+  $this->raiseMemoryLimit('256M');
+  set_time_limit(300);
+  // same calculation as Tenant Receivable V2 (RentDues / RentLedger), legal cases only (user, 01/11/2026);
+  // the old legalrentreceivable*_v2 functions dropped contracts whose only receipt was a deposit
+  $rows = $this->legalReceivableRows($date2, [
+    'building_name'   => $buildingname,
+    'building_no'     => $buildingno,
+    'tenant_name'     => $tenantname,
+    'management_type' => $managetype,
+    'are'             => $are,
+  ]);
 
   $data = [
     'rows'    => $rows,
