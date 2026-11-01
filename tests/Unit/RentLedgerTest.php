@@ -264,4 +264,69 @@ class RentLedgerTest extends TestCase
         $this->assertSame($l['due'], $l['balance']);
         $this->assertEquals($l['balance'], array_sum(array_column($l['lines'], 'unpaid')), '', 0.0005);
     }
+
+    /**
+     * Holdover (user, 01/11/2026): a contract still active (status 1) after its end date,
+     * with no termination, keeps owing a month's rent per period started up to the as-on
+     * date - the tenant has not vacated. TAG2302298: 16/01/2024 - 15/01/2025, 300.
+     */
+    public function test_active_contract_after_its_end_keeps_owing_rent_up_to_the_as_on_date()
+    {
+        $c = $this->c(['vto' => '2026-06-30', 'value' => '600', 'status' => 1]);
+        $l = L::build($c, '2026-09-15', 0);
+        $this->assertSame(900.0, $l['due']);   // value 600 + 01/07, 01/08, 01/09
+        $this->assertSame(['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01', '2026-07-01', '2026-08-01', '2026-09-01'], $this->dates($l));
+        $this->assertSame('2026-01-01', $l['not_paid_from']);
+    }
+
+    public function test_holdover_months_come_on_top_of_the_contract_value()
+    {
+        // value 550 for 6 periods of 100: the term stays 550, each month after it is 100
+        $l = L::build($this->c(['vto' => '2026-06-30', 'value' => '550', 'status' => 1]), '2026-08-31', 0);
+        $this->assertSame(750.0, $l['due']);
+        $this->assertSame([100.0, 100.0, 100.0, 100.0, 100.0, 50.0, 100.0, 100.0], $this->amounts($l));
+    }
+
+    public function test_holdover_is_paid_oldest_first()
+    {
+        $l = L::build($this->c(['vto' => '2026-06-30', 'value' => '600', 'status' => 1]), '2026-09-15', 700);
+        $this->assertSame(200.0, $l['balance']);
+        $this->assertSame('2026-08-01', $l['not_paid_from']);
+    }
+
+    public function test_inactive_contract_after_its_end_still_owes_only_its_value()
+    {
+        $this->assertSame(600.0, L::build($this->c(['vto' => '2026-06-30', 'value' => '600', 'status' => 0]), '2026-09-15', 0)['due']);
+        // no status given (older callers): unchanged
+        $this->assertSame(600.0, L::build($this->c(['vto' => '2026-06-30', 'value' => '600']), '2026-09-15', 0)['due']);
+    }
+
+    public function test_active_contract_on_its_end_date_owes_nothing_extra()
+    {
+        $this->assertSame(600.0, L::build($this->c(['vto' => '2026-06-30', 'value' => '600', 'status' => 1]), '2026-06-30', 0)['due']);
+    }
+
+    /** A termination dated after the end is the vacate date: rent runs to it (TAG2100277). */
+    public function test_termination_after_the_end_date_owes_the_months_held_over()
+    {
+        $c = $this->c(['vto' => '2026-06-30', 'value' => '600', 'term_date' => '2026-08-10', 'status' => 0]);
+        $this->assertSame(800.0, L::build($c, '2026-09-15', 0)['due']);   // 600 + 01/07 + 01/08
+    }
+
+    /**
+     * Some old contracts store one month's rent as the value (TAG1304046: 4,050 for
+     * 01/02/2014 - 31/10/2018). As the receivable functions do since 21/10/2026: such a value
+     * means rent x round(days / 30.4375) when the dates span more than one month.
+     */
+    public function test_one_month_value_on_a_longer_contract_means_the_whole_term()
+    {
+        $c = $this->c(['eff' => '2014-02-01', 'start' => '2014-02-01', 'vto' => '2018-10-31', 'rent' => '4050', 'value' => '4050.000', 'term_date' => '2018-10-31']);
+        $this->assertSame(230850.0, L::build($c, '2026-11-01', 0)['due']);   // 57 months
+        // ended, not terminated
+        $c = $this->c(['vto' => '2026-06-30', 'value' => '100']);
+        $this->assertSame(600.0, L::build($c, '2026-09-15', 0)['due']);
+        // a one-month contract keeps its value
+        $c = $this->c(['vto' => '2026-01-31', 'value' => '100']);
+        $this->assertSame(100.0, L::build($c, '2026-09-15', 0)['due']);
+    }
 }

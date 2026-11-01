@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
  * cancelled (status 2) - the same rule as RentOutstanding / the termination screens -
  * dated on or before $receiptsUpTo.
  * Terminations: 505 done, termination date on or before the as-on date.
+ * ->status (tenant_contract_status) tells RentLedger an ended contract is still active (holdover).
  * Ledgers carry unpaid lines only (consumers age unpaid lines; totals are unaffected).
  * See docs/superpowers/specs/2026-10-02-tenant-dues-ledger-design.md.
  */
@@ -30,7 +31,8 @@ class RentDues
      * @param  string $receiptsUpTo  Y-m-d: rent receipts dated on or before this date
      * @param  array  $filters       building_name, building_no, tenant_name, management_type, are;
      *                               tenant_id + include_legal (termination screens: a tenant's
-     *                               contracts including legal cases, each flagged ->in_legal)
+     *                               contracts including legal cases, each flagged ->in_legal);
+     *                               legal_only (Legal Receivable V2: legal cases only)
      * @return object[] keyed by contract id, each with ->ledger (RentLedger::build result)
      */
     public function forDate($asOn, $receiptsUpTo, array $filters = [])
@@ -58,6 +60,10 @@ class RentDues
         }
         $withLegal = !empty($filters['include_legal']);
         $legalWhere = $withLegal ? '' : 'AND NOT EXISTS (SELECT 1 FROM legal l WHERE l.tenant_contract_id = tc.id)';
+        if (!empty($filters['legal_only'])) {
+            // Legal Receivable V2 (user, 01/11/2026): legal cases only
+            $legalWhere = 'AND EXISTS (SELECT 1 FROM legal l WHERE l.tenant_contract_id = tc.id)';
+        }
         $legalCol = $withLegal ? ', EXISTS (SELECT 1 FROM legal l WHERE l.tenant_contract_id = tc.id) AS in_legal' : '';
 
         $rows = DB::select("
@@ -68,6 +74,7 @@ class RentDues
                    tc.tenant_contract_valid_to_date::date   AS vto,
                    tc.tenant_contract_rent                  AS rent,
                    tc.tenant_contract_value                 AS value,
+                   tc.tenant_contract_status                AS status,
                    CASE WHEN tc.pdc_check = 1 THEN 'Full' WHEN tc.pdc_check = 2 THEN 'Partial' ELSE '' END AS pdc,
                    ter.term_date,
                    r.received, r.paid_till, r.last_received,

@@ -19,6 +19,9 @@ use Illuminate\Support\Facades\DB;
  *   paid        = rent receipts (type 0) that are approved (3) or posted to
  *                 AX (6), not cancelled (status 2), not soft-deleted.
  *   outstanding = max(rent due - paid, 0); anything above is 'overpaid'.
+ *   holdover    = after the contract end, while still active or up to a termination
+ *                 dated after it: the term as above + whole months after the end
+ *                 (user, 01/11/2026; same as RentLedger).
  *
  * Replaces the legacy formula (config/function.php totalContractRentCountCalculation
  * + inline approval_status = 3 sums) which ignored whole years (%m only),
@@ -123,8 +126,25 @@ class RentOutstanding
      *        trusted contract value (see contractValueCap)
      * @return array months, rent_due, paid, outstanding, overpaid
      */
-    public static function compute($from, $to, $rentPerMonth, $paid, $contractValue = null, $contractEnd = null, $terminated = false)
+    public static function compute($from, $to, $rentPerMonth, $paid, $contractValue = null, $contractEnd = null, $terminated = false, $holdsOver = false)
     {
+        $end = self::day($contractEnd);
+        $asOf = self::day($to);
+        if ($holdsOver && $end && $asOf && $asOf > $end) {
+            // holdover (user, 01/11/2026): the term as it stands, then whole months after the end
+            $term = self::compute($from, $end->format('Y-m-d'), $rentPerMonth, 0, $contractValue, $contractEnd);
+            $after = (clone $end)->modify('+1 day')->format('Y-m-d');
+            $due = round($term['rent_due'] + self::rentDue($after, $to, $rentPerMonth), self::DECIMALS);
+            $paid = self::money($paid);
+            $net = round($due - $paid, self::DECIMALS);
+            return [
+                'months'      => self::monthsBetween($from, $to),
+                'rent_due'    => $due,
+                'paid'        => $paid,
+                'outstanding' => $net > 0 ? $net : 0.0,
+                'overpaid'    => $net < 0 ? round(-$net, self::DECIMALS) : 0.0,
+            ];
+        }
         $due  = self::isEarlyTermination($from, $to, $contractEnd, $terminated)
             ? RentLedger::earlyTerminationDue($from, $to, $rentPerMonth)
             : self::rentDue($from, $to, $rentPerMonth);
@@ -183,7 +203,7 @@ class RentOutstanding
     {
         $contract = DB::table('tenant_contracts')->where('id', $contractId)
             ->first(['tenant_contract_effective_date', 'tenant_contract_start_date', 'tenant_contract_rent',
-                     'tenant_contract_value', 'tenant_contract_valid_to_date']);
+                     'tenant_contract_value', 'tenant_contract_valid_to_date', 'tenant_contract_status']);
         if (!$contract) {
             return array_merge(self::compute(null, null, 0, 0), ['as_of' => null]);
         }
@@ -201,11 +221,21 @@ class RentOutstanding
         $paid = self::paidForContract($contractId, $approvals);
         $waived = \Modules\Masters\Services\LegalWaiver::forContract($contractId);
         $r = self::compute($from, $asOf, $contract->tenant_contract_rent, $paid + $waived,
-            $contract->tenant_contract_value, $contract->tenant_contract_valid_to_date, $terminated);
+            $contract->tenant_contract_value, $contract->tenant_contract_valid_to_date, $terminated,
+            self::holdsOver($contract->tenant_contract_status, $terminated));
         $r['paid'] = $paid;
         $r['waived'] = $waived;
         $r['as_of'] = $asOf ? date('Y-m-d', strtotime($asOf)) : null;
         return $r;
+    }
+
+    /**
+     * Rent runs on after the end date (holdover, user 01/11/2026) when the contract is
+     * terminated - the termination date is the vacate date - or still active (status 1).
+     */
+    public static function holdsOver($contractStatus, $terminated)
+    {
+        return $terminated || (string) $contractStatus === '1';
     }
 
     /** Outstanding as a plain number, for the legacy call sites. */

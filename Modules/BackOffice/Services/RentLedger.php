@@ -22,8 +22,11 @@ use Carbon\Carbon;
  *    e.g. TAG2400856, TAG2301091; where it comes out lower, e.g. over February, it
  *    stands as settled).
  *    A termination on or before the start owes nothing;
- *  - ended by the as-on date, not terminated: the contract value (rent stops at
- *    the end; a tenant who stays on is taken over manually);
+ *  - ended by the as-on date, not terminated: the contract value - unless the
+ *    contract is still active (->status 1): the tenant has not vacated, so every
+ *    period started after the end, up to the as-on date, owes one more month's rent
+ *    (holdover, user 01/11/2026). A termination dated after the end is the vacate
+ *    date: rent runs to it the same way;
  *  - still running: lines x rent, never above the contract value.
  * Lines are trimmed from the latest, or the last one topped up, to add up to the
  * total. Receipts clear the oldest lines first. See docs/superpowers/specs/
@@ -46,11 +49,26 @@ class RentLedger
         $rent = (float) str_replace(',', '', (string) $c->rent);
         $value = (float) str_replace(',', '', (string) $c->value);
         $vto = !empty($c->vto) ? substr((string) $c->vto, 0, 10) : null;
-        $term = !empty($c->term_date) ? substr((string) $c->term_date, 0, 10) : null;
+        if ($rent > 0 && $vto !== null && round($value, 3) === round($rent, 3)) {
+            // one month's rent stored as the value of a longer contract (TAG1304046, TAG1700079): the
+            // whole term, as the receivable functions read it since 21/10/2026
+            $months = round((Carbon::parse($eff)->diffInDays(Carbon::parse($vto), false) + 1) / 30.4375);
+            if ($months > 1) {
+                $value = $rent * $months;
+            }
+        }
+        $term =!empty($c->term_date) ? substr((string) $c->term_date, 0, 10) : null;
         if ($term !== null && $term > $asOn) {
             $term = null; // terminated after the as-on date: not yet
         }
         $end = $term !== null ? $term : $vto;
+
+        // holdover (user, 01/11/2026): the tenant stayed after the end date - terminated after it
+        // (the termination date is the vacate date), or still active (status 1) with no termination
+        $active = isset($c->status) && (string) $c->status === '1';
+        if ($vto !== null && (($term !== null && $term > $vto) || ($term === null && $active && $vto < $asOn))) {
+            return self::holdover($eff, $vto, $term !== null ? $term : $asOn, $rent, $value, $received);
+        }
 
         $lines = [];
         $first = Carbon::parse($eff)->startOfDay();
@@ -80,6 +98,31 @@ class RentLedger
         $total = round($total, 3);
 
         return self::allocate(self::fit($lines, $total, $eff), $total, $received);
+    }
+
+    /**
+     * The term owes what an ended contract owes (its value, else its periods); every period
+     * started after the end, up to $holdEnd, owes one more month's rent.
+     */
+    private static function holdover($eff, $vto, $holdEnd, $rent, $value, $received)
+    {
+        $termLines = [];
+        $extra = [];
+        $first = Carbon::parse($eff)->startOfDay();
+        for ($i = 0; $i < self::MAX_LINES; $i++) {
+            $d = $first->copy()->addMonthsNoOverflow($i)->format('Y-m-d');
+            if ($d > $holdEnd) {
+                break;
+            }
+            if ($d <= $vto) {
+                $termLines[] = ['due_date' => $d, 'amount' => $rent];
+            } else {
+                $extra[] = ['due_date' => $d, 'amount' => $rent];
+            }
+        }
+        $termTotal = round($value > 0 ? $value : $rent * count($termLines), 3);
+        $total = round($termTotal + $rent * count($extra), 3);
+        return self::allocate(array_merge(self::fit($termLines, $termTotal, $eff), $extra), $total, $received);
     }
 
     /**

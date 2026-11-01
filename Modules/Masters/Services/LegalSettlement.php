@@ -107,7 +107,7 @@ class LegalSettlement
     {
         $c = DB::table('tenant_contracts')->where('id', $contractId)
             ->first(['tenant_contract_effective_date', 'tenant_contract_start_date', 'tenant_contract_rent',
-                     'tenant_contract_value', 'tenant_contract_valid_to_date']);
+                     'tenant_contract_value', 'tenant_contract_valid_to_date', 'tenant_contract_status']);
         if (!$c) {
             return 0.0;
         }
@@ -119,10 +119,11 @@ class LegalSettlement
         if (!$from || $end <= $before) {
             return 0.0;
         }
+        $holdsOver = RentOutstanding::holdsOver($c->tenant_contract_status, $terminated);
         $dueToEnd = RentOutstanding::compute($from, $end, $c->tenant_contract_rent, 0, $c->tenant_contract_value,
-            $c->tenant_contract_valid_to_date, $terminated)['rent_due'];
+            $c->tenant_contract_valid_to_date, $terminated, $holdsOver)['rent_due'];
         $dueBefore = $before < date('Y-m-d', strtotime($from)) ? 0.0 : RentOutstanding::compute($from, $before, $c->tenant_contract_rent, 0,
-            $c->tenant_contract_value, $c->tenant_contract_valid_to_date, false)['rent_due'];
+            $c->tenant_contract_value, $c->tenant_contract_valid_to_date, false, $holdsOver)['rent_due'];
         return round(max(0, $dueToEnd - $dueBefore), 3);
     }
 

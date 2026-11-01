@@ -182,4 +182,23 @@ class RentOutstandingTest extends TestCase
         // not a termination (as of today): unchanged
         $this->assertSame(240.0, RentOutstanding::compute('2026-09-01', '2026-09-15', 240, 0, '2880', '2027-08-31')['rent_due']);
     }
+
+    /** Holdover (user, 01/11/2026): after the end date rent runs on, month by month, on top of the term. */
+    public function test_holding_over_owes_whole_months_after_the_end()
+    {
+        // 01/01 - 30/06 at 100, value 600, as of 15/09: 600 + July, August, September
+        $r = RentOutstanding::compute('2026-01-01', '2026-09-15', 100, 0, '600', '2026-06-30', false, true);
+        $this->assertSame(900.0, $r['rent_due']);
+        // a trimmed value stays trimmed for the term: 550 + 300
+        $this->assertSame(850.0, RentOutstanding::compute('2026-01-01', '2026-09-15', 100, 0, '550', '2026-06-30', false, true)['rent_due']);
+        // terminated after the end (vacate date 10/08): 600 + July + August
+        $this->assertSame(800.0, RentOutstanding::compute('2026-01-01', '2026-08-10', 100, 0, '600', '2026-06-30', true, true)['rent_due']);
+        // on or before the end: unchanged
+        $this->assertSame(600.0, RentOutstanding::compute('2026-01-01', '2026-06-30', 100, 0, '600', '2026-06-30', false, true)['rent_due']);
+    }
+
+    public function test_not_holding_over_stays_capped_at_the_value()
+    {
+        $this->assertSame(600.0, RentOutstanding::compute('2026-01-01', '2026-09-15', 100, 0, '600', '2026-06-30')['rent_due']);
+    }
 }
