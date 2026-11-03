@@ -1581,7 +1581,15 @@ private function serviceReportDetailsByNumbers(array $serviceReportNos)
                ci.total_charge,
                cs.created_at
         FROM complaint_service_report cs
-        LEFT JOIN complaint_service_report_checklist csr ON csr.complaint_service_report_id = cs.id
+        -- one checklist item per service report: a report with several checklist
+        -- items repeated every material line once per item (SERV46712 printed
+        -- 37.600 for 18.800). All items of a report share the same complaint and
+        -- technician, so the lowest checklist id gives the same header data.
+        LEFT JOIN (
+            SELECT complaint_service_report_id, MIN(checklist_id) AS checklist_id
+            FROM complaint_service_report_checklist
+            GROUP BY complaint_service_report_id
+        ) csr ON csr.complaint_service_report_id = cs.id
         LEFT JOIN complaint_checklists cc ON cc.id = csr.checklist_id
         LEFT JOIN complaint_enquiries ce ON ce.id = cc.complaint_enquiries_id
         LEFT JOIN users us ON us.id = cc.sub_assigned_to
