@@ -329,4 +329,57 @@ class RentLedgerTest extends TestCase
         $c = $this->c(['vto' => '2026-01-31', 'value' => '100']);
         $this->assertSame(100.0, L::build($c, '2026-09-15', 0)['due']);
     }
+
+    public function test_whole_month_contract_value_with_a_few_extra_days_counts_whole_months()
+    {
+        // TAG2100463: 01/03/2021..31/03/2021, rent 575, value saved as 1 month + 3 days (632.500),
+        // terminated on the end date, paid 575 - owes nothing
+        $c = $this->c(['eff' => '2021-03-01', 'start' => '2021-03-01', 'vto' => '2021-03-31',
+                       'rent' => '575', 'value' => '632.500', 'term_date' => '2021-03-31']);
+        $l = L::build($c, '2026-11-03', 575);
+        $this->assertSame(575.0, $l['due']);
+        $this->assertSame(0.0, $l['balance']);
+
+        // TAG2503762: 01/01/2026..31/08/2026, rent 150, value 1,235 (8 months + 7 days), ended, not terminated
+        $c = $this->c(['eff' => '2026-01-01', 'start' => '2026-01-01', 'vto' => '2026-08-31',
+                       'rent' => '150', 'value' => '1235']);
+        $this->assertSame(1200.0, L::build($c, '2026-11-03', 1200)['due']);
+
+        // mid-month whole months: 16/09/2020..15/07/2021 is 10 months
+        $c = $this->c(['eff' => '2020-09-16', 'start' => '2020-09-16', 'vto' => '2021-07-15',
+                       'rent' => '100', 'value' => '1010']);
+        $this->assertSame(1000.0, L::build($c, '2026-11-03', 0)['due']);
+    }
+
+    public function test_whole_month_contract_value_more_than_a_week_above_keeps_the_value()
+    {
+        // TAG2100273: 12 months at 235 = 2,820 but value 3,000 (23 days more) - may be a real
+        // contract amount (e.g. rent changed), so the value stands
+        $c = $this->c(['eff' => '2021-03-01', 'start' => '2021-03-01', 'vto' => '2022-02-28',
+                       'rent' => '235', 'value' => '3000']);
+        $this->assertSame(3000.0, L::build($c, '2026-11-03', 0)['due']);
+    }
+
+    public function test_contract_not_ending_on_a_whole_month_keeps_its_value()
+    {
+        // 01/03..03/04 is 1 month and 3 days: the days are real, the value stands
+        $c = $this->c(['eff' => '2026-03-01', 'start' => '2026-03-01', 'vto' => '2026-04-03',
+                       'rent' => '300', 'value' => '330']);
+        $this->assertSame(330.0, L::build($c, '2026-11-03', 0)['due']);
+    }
+
+    public function test_whole_month_value_below_rent_times_months_is_unchanged()
+    {
+        $c = $this->c(['eff' => '2026-01-01', 'start' => '2026-01-01', 'vto' => '2026-06-30',
+                       'rent' => '100', 'value' => '590']);
+        $this->assertSame(590.0, L::build($c, '2026-11-03', 0)['due']);
+    }
+
+    public function test_holdover_term_uses_whole_months_when_value_has_extra_days()
+    {
+        // active (status 1) after its end: term 01/03..31/03 = 575 (not 632.500) + one rent per month after
+        $c = $this->c(['eff' => '2021-03-01', 'start' => '2021-03-01', 'vto' => '2021-03-31',
+                       'rent' => '575', 'value' => '632.500', 'status' => 1]);
+        $this->assertSame(1150.0, L::build($c, '2021-04-15', 0)['due']);
+    }
 }
