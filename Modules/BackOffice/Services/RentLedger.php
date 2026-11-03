@@ -28,6 +28,8 @@ use Carbon\Carbon;
  *    (holdover, user 01/11/2026). A termination dated after the end is the vacate
  *    date: rent runs to it the same way;
  *  - still running: lines x rent, never above the contract value.
+ * A whole-month contract whose value is a few days' rent above rent x months counts
+ * rent x months (wholeMonthValue).
  * Lines are trimmed from the latest, or the last one topped up, to add up to the
  * total. Receipts clear the oldest lines first. See docs/superpowers/specs/
  * 2026-10-02-tenant-dues-ledger-design.md. PHP < 7.4 in production.
@@ -57,6 +59,7 @@ class RentLedger
                 $value = $rent * $months;
             }
         }
+        $value = self::wholeMonthValue($eff, $vto, $rent, $value);
         $term =!empty($c->term_date) ? substr((string) $c->term_date, 0, 10) : null;
         if ($term !== null && $term > $asOn) {
             $term = null; // terminated after the as-on date: not yet
@@ -98,6 +101,35 @@ class RentLedger
         $total = round($total, 3);
 
         return self::allocate(self::fit($lines, $total, $eff), $total, $received);
+    }
+
+    /**
+     * A contract running whole rent months (the end date is the day before the start day,
+     * N months on) whose saved value is up to EXTRA_DAYS_MAX days' rent (rent / 30 a day)
+     * above rent x months: the contract screen added days that are not there (TAG2100463:
+     * 01/03..31/03/2021 saved as 1 month + 3 days, 632.500 for 575), so the term owes
+     * rent x months (user, 03/11/2026). A bigger difference may be a real contract amount
+     * (e.g. TAG2100273, 23 days) and stands.
+     */
+    const EXTRA_DAYS_MAX = 7;
+
+    private static function wholeMonthValue($eff, $vto, $rent, $value)
+    {
+        if ($rent <= 0 || $vto === null || $value <= 0) {
+            return $value;
+        }
+        $start = Carbon::parse($eff)->startOfDay();
+        $next = Carbon::parse($vto)->startOfDay()->addDay();
+        $months = $start->diffInMonths($next, false);
+        if ($months < 1 || $start->copy()->addMonthsNoOverflow($months)->format('Y-m-d') !== $next->format('Y-m-d')) {
+            return $value;
+        }
+        $whole = round($rent * $months, 3);
+        $extra = round($value - $whole, 3);
+        if ($extra > 0 && $extra <= round($rent / 30 * self::EXTRA_DAYS_MAX, 3)) {
+            return $whole;
+        }
+        return $value;
     }
 
     /**
