@@ -8,7 +8,9 @@ use Modules\Sales\Entities\TenantContract;
 
 /**
  * Rent revisal before renewal (spec 2026-10-15). A contract can be revised when it is active, ends in
- * 90-150 days (both inclusive) and its renewal has not started (tenant_renewal_termination_status 0/1/4).
+ * 90-150 days (both inclusive) and its renewal has not started (tenant_renewal_termination_status 0/1/4,
+ * or 6 - the contract is itself a renewal now running, e.g. TAG2600484 - as long as no newer contract renews
+ * it: an old contract also gets 6 when its renewal is approved; a rejected renewal (4) does not count).
  * ARE scope follows Due for Renewal's areFilter: an ARE sees the buildings assigned to them, an ARE team
  * lead (as only role) their team's buildings, everyone else all buildings.
  */
@@ -16,7 +18,9 @@ class RentRevisal
 {
     const MIN_DAYS = 90;
     const MAX_DAYS = 150;
-    const OPEN_STATUSES = [0, 1, 4];
+    const OPEN_STATUSES = [0, 1, 4, 6];
+    /** Renewal status of a rejected renewal contract: it does not renew the old one. */
+    const REJECTED = 4;
 
     public static function windowQuery($user)
     {
@@ -24,7 +28,13 @@ class RentRevisal
             ->where('tenant_contracts.tenant_contract_status', 1)
             ->whereIn('tenant_contracts.tenant_renewal_termination_status', self::OPEN_STATUSES)
             ->whereDate('tenant_contracts.tenant_contract_valid_to_date', '>=', Carbon::today()->addDays(self::MIN_DAYS)->toDateString())
-            ->whereDate('tenant_contracts.tenant_contract_valid_to_date', '<=', Carbon::today()->addDays(self::MAX_DAYS)->toDateString());
+            ->whereDate('tenant_contracts.tenant_contract_valid_to_date', '<=', Carbon::today()->addDays(self::MAX_DAYS)->toDateString())
+            ->whereNotExists(function ($n) {
+                $n->select(\DB::raw(1))->from('tenant_contracts as rr_next')
+                    ->whereColumn('rr_next.tenant_contract_old_no', 'tenant_contracts.tenant_contract_no')
+                    ->whereColumn('rr_next.id', '<>', 'tenant_contracts.id')
+                    ->where('rr_next.tenant_renewal_termination_status', '<>', self::REJECTED);
+            });
         return self::scope($q, $user);
     }
 
@@ -35,7 +45,14 @@ class RentRevisal
         }
         $end = Carbon::parse($c->tenant_contract_valid_to_date)->startOfDay();
         $days = Carbon::today()->diffInDays($end, false);
-        return $days >= self::MIN_DAYS && $days <= self::MAX_DAYS;
+        return $days >= self::MIN_DAYS && $days <= self::MAX_DAYS && !self::renewed($c);
+    }
+
+    /** Does a newer contract (not a rejected one) renew this one? */
+    private static function renewed(TenantContract $c)
+    {
+        return TenantContract::where('tenant_contract_old_no', $c->tenant_contract_no)->where('id', '<>', $c->id)
+            ->where('tenant_renewal_termination_status', '<>', self::REJECTED)->exists();
     }
 
     public static function canRevise(TenantContract $c, $user)

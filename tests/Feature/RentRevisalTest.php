@@ -116,10 +116,28 @@ class RentRevisalTest extends TestCase
     public function test_window_skips_termination_and_started_renewals()
     {
         $c = $this->contractEndingIn(100);
-        foreach ([0 => true, 1 => true, 4 => true, 2 => false, 3 => false, 5 => false, 6 => false, 7 => false, 8 => false, 9 => false] as $status => $in) {
+        foreach ([0 => true, 1 => true, 4 => true, 2 => false, 3 => false, 5 => false, 6 => true, 7 => false, 8 => false, 9 => false] as $status => $in) {
             DB::table('tenant_contracts')->where('id', $c->id)->update(['tenant_renewal_termination_status' => $status]);
             $this->assertSame($in, \Modules\BackOffice\Services\RentRevisal::inWindow($c->fresh()), "status $status");
         }
+    }
+
+    /** Status 6 = the contract is itself a renewal now running (TAG2600484); once its own renewal exists it is done. */
+    public function test_running_renewal_is_in_window_until_it_is_renewed_again()
+    {
+        $admin = User::find(1);
+        $c = $this->contractEndingIn(100);
+        DB::table('tenant_contracts')->where('id', $c->id)->update(['tenant_renewal_termination_status' => 6]);
+        $this->assertTrue(\Modules\BackOffice\Services\RentRevisal::inWindow($c->fresh()));
+        $this->assertTrue(\Modules\BackOffice\Services\RentRevisal::windowQuery($admin)->where('tenant_contracts.id', $c->id)->exists());
+
+        $child = DB::table('tenant_contracts')->where('id', '<>', $c->id)->orderBy('id')->value('id');
+        DB::table('tenant_contracts')->where('id', $child)->update(['tenant_contract_old_no' => $c->tenant_contract_no, 'tenant_renewal_termination_status' => 0]);
+        $this->assertFalse(\Modules\BackOffice\Services\RentRevisal::inWindow($c->fresh()));
+        $this->assertFalse(\Modules\BackOffice\Services\RentRevisal::windowQuery($admin)->where('tenant_contracts.id', $c->id)->exists());
+
+        DB::table('tenant_contracts')->where('id', $child)->update(['tenant_renewal_termination_status' => 4]);   // renewal rejected
+        $this->assertTrue(\Modules\BackOffice\Services\RentRevisal::inWindow($c->fresh()));
     }
 
     public function test_are_sees_only_own_buildings_and_due_count_skips_revised()
