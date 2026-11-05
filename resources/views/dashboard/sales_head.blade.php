@@ -34,6 +34,30 @@
                     </div>
                     </a>
                   </div>
+                  {{-- all units whose tenant has a termination date in the next 30/60/90 days, same as the sales person card --}}
+                  <div class="col-xl-4 col-md-6 col-12">
+                    <div class="info-box bg-orange">
+                      <a class="vacating_sh_href" href="{{route('unit.index').'?vaccating_days=30'}}">
+                      <span class="info-box-icon push-bottom"><i class="material-icons">exit_to_app</i></span>
+                      </a>
+                      <div class="info-box-content">
+                        <a class="vacating_sh_href" href="{{route('unit.index').'?vaccating_days=30'}}">
+                        <span class="info-box-number vacating_sh_count">{{$salesHead['vacatingUnits'][30]}}</span>
+                        <span class="info-box-text">Vacating Units</span>
+                        <div class="progress"><div class="progress-bar width-60"></div></div>
+                        </a>
+                        <span class="progress-description">
+                          Next
+                          <select id="vacating_sh">
+                            @foreach($salesHead['vacatingUnits'] as $days => $vacatingCount)
+                            <option value="{{$days}}" data-count="{{$vacatingCount}}">{{$days}}</option>
+                            @endforeach
+                          </select>
+                          Days.
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                   <div class="col-xl-4 col-md-6 col-12">
                     <div class="info-box bg-blue">
                       <a class="wonLastDays_href" href="{{route('wonList').'?count_by_day=30'}}" >   
@@ -243,7 +267,14 @@
 
  @push('dashboard_scripts')
 
-<script> 
+<script>
+     // Vacating Units card: all three counts come with the page, just swap count and link
+     $('#vacating_sh').change(function () {
+         var days = $(this).val();
+         $('.vacating_sh_count').html($(this).find(':selected').data('count'));
+         $('.vacating_sh_href').attr('href', "{{route('unit.index')}}" + '?vaccating_days=' + days);
+     });
+
      $('.select_count').change(function (event) {
   
             var id = $(this).attr('id');

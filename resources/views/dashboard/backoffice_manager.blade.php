@@ -351,7 +351,7 @@
    /***********Contracts Expiring starts**************/
    $('#vaccatingdays').on('change', function(e) {   
      var vaccatingdays = $('#vaccatingdays').val();
-     var href1 =   "{{ route('tenant-contract.index')}}";
+     var href1 =   "{{ route('unit.index')}}";
      $.ajax({
        type: "GET",
        url: "{!!URL::route('tenantVaccating')!!}",
@@ -359,14 +359,14 @@
        success: function(data){
         var result = $.parseJSON(data);
         $('#tenant_vacating').text(result[0].count);
-        href1 = href1+'?vaccatingdays='+vaccatingdays;
+        href1 = href1+'?vaccating_days='+vaccatingdays;
         $(".link1").attr('href', href1);
       }
     });
    });
    /***********Contracts Expiring ends**************/
    var vaccatingdays = 30;
-   var href1 =   "{{ route('tenant-contract.index')}}";
+   var href1 =   "{{ route('unit.index')}}";
    $.ajax({
      type: "GET",
      url: "{!!URL::route('tenantVaccating')!!}",
@@ -374,7 +374,7 @@
      success: function(data){
       var result = $.parseJSON(data);
       $('#tenant_vacating').text(result[0].count);
-      href1 = href1+'?vaccatingdays='+vaccatingdays;
+      href1 = href1+'?vaccating_days='+vaccatingdays;
       $(".link1").attr('href', href1);
     }
   });
