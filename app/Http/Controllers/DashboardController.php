@@ -699,14 +699,10 @@ if($count_type == 'vacantUnits' || $dashboard == true){
 
 }
 
-/********  vacating units (termination date in the next 30/60/90 days), same buildings as vacantUnits  ****************/
+/********  vacating units (termination date in the next 30/60/90 days), all buildings, not only the sales person's  ****************/
 $vacatingUnits = [];
 if($dashboard == true){
-	foreach([30, 60, 90] as $days){
-		$vacatingUnits[$days] = \Modules\Masters\Entities\Unit::soldBuildingsOf(\Auth::user()->id)
-		->vaccatingUnits((object)['vaccating_days' => $days])
-		->count();
-	}
+	$vacatingUnits = $this->vacatingUnitCounts();
 }
 
 
@@ -2701,6 +2697,8 @@ if(!$dashboard)
 	'vacancyLoss'=> $vacantRent,
 	'pendingApproval'=>$pendingApproval,
 	'vacantUnits'=>$vacantUnits,
+	// same units as the sales person dashboard card
+	'vacatingUnits'=>$this->vacatingUnitCounts(),
 	'sales_person_list'=>$sale,
 	'averageResponseTime'=>round($averageResponseTime),
 	// open bounces on the first contract of new tenants (all sales persons)
@@ -3340,10 +3338,21 @@ public function takenOverNotdoneForFacilityManager(Request $request){
 	*Tenant Vacating
 	*/
 	public function tenantVaccating(Request $request){
-		$vaccatingdays = $request->vaccatingdays;
-		$tenantContracts = ViewTenantContract::tenantContract()->areFilter()->directIndirect($request)->tenantVacatting($request)->count();
-		$tenantVaccatingCount =   ['count' => $tenantContracts];
+		// same rule as the Vacating Units cards: termination date in the next N days
+		$vacatingCount = Unit::vaccatingUnits((object)['vaccating_days' => $request->vaccatingdays])->count();
+		$tenantVaccatingCount =   ['count' => $vacatingCount];
 		return json_encode(array($tenantVaccatingCount));
+	}
+
+	/*
+	* Units vacating in the next 30/60/90 days (all buildings), for the dashboard cards
+	*/
+	private function vacatingUnitCounts(){
+		$counts = [];
+		foreach([30, 60, 90] as $days){
+			$counts[$days] = Unit::vaccatingUnits((object)['vaccating_days' => $days])->count();
+		}
+		return $counts;
 	}
 
 /* MD Dashboard-Starts */

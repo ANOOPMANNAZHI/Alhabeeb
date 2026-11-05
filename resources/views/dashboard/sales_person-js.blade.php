@@ -4,7 +4,7 @@
 $('#vacating_sp').change(function () {
     var days = $(this).val();
     $('.vacating_sp_count').html($(this).find(':selected').data('count'));
-    $('.vacating_sp_href').attr('href', "{{route('unit.index')}}" + '?vaccating_days=' + days + '&sold_buildings=1');
+    $('.vacating_sp_href').attr('href', "{{route('unit.index')}}" + '?vaccating_days=' + days);
 });
 
 

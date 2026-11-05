@@ -35,14 +35,14 @@
                     </div>
                   </div>
 
-                  {{-- units in their sold buildings whose tenant has a termination date in the next 30/60/90 days --}}
+                  {{-- all units whose tenant has a termination date in the next 30/60/90 days, not only their own buildings --}}
                   <div class="col-xl-4 col-md-6 col-12">
                     <div class="info-box bg-orange">
-                      <a class="vacating_sp_href" href="{{route('unit.index').'?vaccating_days=30&sold_buildings=1'}}">
+                      <a class="vacating_sp_href" href="{{route('unit.index').'?vaccating_days=30'}}">
                       <span class="info-box-icon push-bottom"><i class="material-icons">exit_to_app</i></span>
                       </a>
                       <div class="info-box-content">
-                        <a class="vacating_sp_href" href="{{route('unit.index').'?vaccating_days=30&sold_buildings=1'}}">
+                        <a class="vacating_sp_href" href="{{route('unit.index').'?vaccating_days=30'}}">
                         <span class="info-box-number vacating_sp_count">{{$salesPerson['vacatingUnits'][30]}}</span>
                         <span class="info-box-text">Vacating Units</span>
                         <div class="progress"><div class="progress-bar width-60"></div></div>
