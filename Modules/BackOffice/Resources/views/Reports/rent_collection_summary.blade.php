@@ -99,6 +99,7 @@
     <div class="card card-box">
       <div class="card-body">
         <p class="text-muted" style="margin-bottom:8px">
+          Income = rent due for the month as per the rental agreement (part months prorated).
           Collection = rent receipts dated in the month (excluding cancelled).
           For the current month this is the collection till today.
         </p>
@@ -111,7 +112,8 @@
                 <th width="12%">Building Type</th>
                 <th width="15%">ARE</th>
                 <th width="12%">Month</th>
-                <th class="num" width="18%">Total Rent Collection</th>
+                <th class="num" width="12%">Income</th>
+                <th class="num" width="15%">Total Rent Collection</th>
               </tr>
             </thead>
             <tbody id="rcs_body">
@@ -142,7 +144,7 @@ $(function () {
         }, function (html) {
             $tbody.html(html).removeClass('rcs-loading');
         }).fail(function () {
-            $tbody.removeClass('rcs-loading').html('<tr><td colspan="6" align="center" class="text-danger">Could not load data.</td></tr>');
+            $tbody.removeClass('rcs-loading').html('<tr><td colspan="7" align="center" class="text-danger">Could not load data.</td></tr>');
         });
     }
 

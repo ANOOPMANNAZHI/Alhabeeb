@@ -12,9 +12,9 @@ use Modules\Masters\Entities\ManagementType;
  * Building-wise Rent Collection Summary (PLM Module -> Reports).
  *
  * One screen: month/year filter (defaults to the current month) and a table of
- * every building that had rent activity in that month, with the rent collected
- * (rent receipts by receipt date) and the pending amount (monthly rent of the
- * contracts active in that month minus the collection, floored at zero).
+ * every building that had rent activity in that month, with the income (rent
+ * due for the month, same rules as the Normal Management report) and the rent
+ * collected (rent receipts by receipt date).
  * Optional building / building type (management type: Comprehensive, Normal, ...) / ARE filters.
  * Display only — no PDF/Excel.
  */
@@ -72,8 +72,13 @@ class RentCollectionSummaryController extends Controller
     /**
      * One row per building with activity in the month.
      * collected: rent receipts (type 0), not cancelled, not deleted, receipt date within the month.
-     * expected_rent: SUM(tenant_contract_rent) of active contracts overlapping the month.
-     * pending: GREATEST(expected_rent - collected, 0).
+     * income: "Income as per Rental Agreement" of the Normal Management report, for every
+     * building type. One contract per unit (active first, then the latest start; a closed
+     * contract counts up to its termination/end date). 30-day month: a new tenant starting
+     * mid-month pays from the start day (a renewal of the same tenant pays the full month),
+     * a contract terminated mid-month pays up to the termination day.
+     * Keep in step with BackOfficeReportController (normalManagementReportV2Generate and
+     * buildNormalManagementMonthData).
      * are_names: the building's current ARE(s) (preferred_buildings with no assign_to),
      * the same mapping the Tenancy Details report uses.
      */
@@ -118,14 +123,61 @@ class RentCollectionSummaryController extends Controller
                   AND rg.receipts_generation_receipt_date::date BETWEEN mb.m_start AND mb.m_end
                 GROUP BY un.building_id
             ),
-            expected AS (
-                SELECT un.building_id, SUM(COALESCE(tc.tenant_contract_rent, 0)) AS expected_rent
+            terminations AS (
+                SELECT contract_id, MAX(termination_date) AS termination_date
+                FROM termination
+                WHERE termination_date IS NOT NULL
+                GROUP BY contract_id
+            ),
+            unit_contract AS (
+                SELECT DISTINCT ON (tc.unit_id)
+                       un.building_id, tc.unit_id, tc.tenant_id,
+                       COALESCE(tc.tenant_contract_rent, 0)::numeric AS rent,
+                       tc.tenant_contract_start_date::date AS start_date,
+                       td.termination_date::date AS termination_date,
+                       mb.m_start, mb.m_end
                 FROM tenant_contracts tc
-                JOIN units un ON un.id = tc.unit_id, month_bounds mb
-                WHERE tc.tenant_contract_status = 1
-                  AND tc.tenant_contract_start_date::date <= mb.m_end
-                  AND (tc.tenant_contract_valid_to_date IS NULL OR tc.tenant_contract_valid_to_date::date >= mb.m_start)
-                GROUP BY un.building_id
+                JOIN units un ON un.id = tc.unit_id AND un.unit_status = 1
+                CROSS JOIN month_bounds mb
+                LEFT JOIN terminations td ON td.contract_id = tc.id
+                WHERE tc.tenant_contract_start_date <= mb.m_end
+                  AND (
+                      (tc.tenant_contract_status = 1
+                       AND (tc.tenant_contract_valid_to_date >= mb.m_start OR tc.tenant_contract_valid_to_date IS NULL))
+                      OR
+                      (tc.tenant_contract_status = 0
+                       AND COALESCE(td.termination_date, tc.tenant_contract_valid_to_date) >= mb.m_start)
+                  )
+                ORDER BY tc.unit_id, tc.tenant_contract_status DESC, tc.tenant_contract_start_date DESC
+            ),
+            occupied_on_first AS (
+                SELECT DISTINCT tc.unit_id, tc.tenant_id
+                FROM tenant_contracts tc
+                CROSS JOIN month_bounds mb
+                LEFT JOIN terminations td ON td.contract_id = tc.id
+                WHERE (tc.tenant_contract_status = 1 OR tc.work_flow_processes_code = 108)
+                  AND tc.tenant_contract_start_date <= mb.m_start
+                  AND (COALESCE(td.termination_date, tc.tenant_contract_valid_to_date) >= mb.m_start
+                       OR (td.termination_date IS NULL AND tc.tenant_contract_valid_to_date IS NULL))
+            ),
+            unit_rent AS (
+                SELECT uc.building_id, uc.termination_date, uc.m_start, uc.m_end,
+                       CASE WHEN uc.start_date > uc.m_start AND uc.start_date <= uc.m_end AND oof.unit_id IS NULL
+                            THEN ROUND(uc.rent * (31 - CASE WHEN uc.start_date = uc.m_end THEN 30
+                                                            ELSE EXTRACT(DAY FROM uc.start_date)::int END) / 30, 2)
+                            ELSE uc.rent
+                       END AS rent
+                FROM unit_contract uc
+                LEFT JOIN occupied_on_first oof ON oof.unit_id = uc.unit_id AND oof.tenant_id = uc.tenant_id
+            ),
+            income AS (
+                SELECT building_id,
+                       SUM(CASE WHEN termination_date >= m_start AND termination_date < m_end
+                                THEN ROUND(rent * EXTRACT(DAY FROM termination_date)::int / 30, 2)
+                                ELSE rent
+                           END) AS income
+                FROM unit_rent
+                GROUP BY building_id
             ),
             current_are AS (
                 SELECT DISTINCT pb.building_id, emp.id AS employee_id, emp.employee_name
@@ -139,14 +191,13 @@ class RentCollectionSummaryController extends Controller
                    mt.management_types_name,
                    (SELECT STRING_AGG(ca.employee_name, ', ' ORDER BY ca.employee_name)
                       FROM current_are ca WHERE ca.building_id = b.id) AS are_names,
-                   COALESCE(c.collected, 0)     AS collected,
-                   COALESCE(e.expected_rent, 0) AS expected_rent,
-                   GREATEST(COALESCE(e.expected_rent, 0) - COALESCE(c.collected, 0), 0) AS pending
+                   COALESCE(i.income, 0)    AS income,
+                   COALESCE(c.collected, 0) AS collected
             FROM buildings b
             LEFT JOIN management_types mt ON mt.id = b.management_id
             LEFT JOIN collected c ON c.building_id = b.id
-            LEFT JOIN expected  e ON e.building_id = b.id
-            WHERE (c.building_id IS NOT NULL OR e.building_id IS NOT NULL)
+            LEFT JOIN income    i ON i.building_id = b.id
+            WHERE (c.building_id IS NOT NULL OR i.building_id IS NOT NULL)
                   {$filters}
             ORDER BY b.building_name";
 
